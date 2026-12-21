@@ -24,7 +24,7 @@ async function getDispensacionById(id) {
 async function createDispensacionTransaccional(data) {
   const {
     id_receta,
-    id_lote,
+    id_lote = null,
     id_profesional,
     cantidad_entregada,
     dni_retira,
@@ -73,7 +73,9 @@ async function createDispensacionTransaccional(data) {
         { statusCode: 409 }
       );
     }
-    if (new Date(receta.fecha_vencimiento) < new Date(new Date().toDateString())) {
+
+    const hoy = new Date(new Date().toDateString());
+    if (new Date(receta.fecha_vencimiento) < hoy) {
       throw Object.assign(new Error('La receta está vencida'), { statusCode: 409 });
     }
 
@@ -85,75 +87,125 @@ async function createDispensacionTransaccional(data) {
       );
     }
 
-    // 3. Bloquear lote y validar correspondencia con medicamento
-    const loteRes = await client.query(
-      `SELECT id_lote, id_medicamento, fecha_vencimiento, cantidad_disponible, estado
-       FROM lotes
-       WHERE id_lote = $1
-       FOR UPDATE`,
-      [id_lote]
-    );
-    const lote = loteRes.rows[0];
-    if (!lote) {
-      throw Object.assign(new Error('El lote no existe'), { statusCode: 400 });
-    }
-    if (lote.id_medicamento !== receta.id_medicamento) {
-      throw Object.assign(
-        new Error('El lote no corresponde al medicamento prescripto en la receta'),
-        { statusCode: 409 }
+    // 3. Resolver lotes (explícito o automático por FEFO)
+    let lotesAUsar = [];
+
+    if (id_lote !== null) {
+      const loteRes = await client.query(
+        `SELECT id_lote, id_medicamento, fecha_vencimiento, cantidad_disponible, estado
+         FROM lotes
+         WHERE id_lote = $1
+         FOR UPDATE`,
+        [id_lote]
       );
-    }
-    if (lote.estado === 'VENCIDO' || lote.estado === 'AGOTADO') {
-      throw Object.assign(
-        new Error(`No se puede dispensar desde un lote en estado ${lote.estado}`),
-        { statusCode: 409 }
+      const lote = loteRes.rows[0];
+      if (!lote) {
+        throw Object.assign(new Error('El lote no existe'), { statusCode: 400 });
+      }
+      if (lote.id_medicamento !== receta.id_medicamento) {
+        throw Object.assign(
+          new Error('El lote no corresponde al medicamento prescripto en la receta'),
+          { statusCode: 409 }
+        );
+      }
+      if (lote.estado === 'VENCIDO' || lote.estado === 'AGOTADO') {
+        throw Object.assign(
+          new Error(`No se puede dispensar desde un lote en estado ${lote.estado}`),
+          { statusCode: 409 }
+        );
+      }
+      if (new Date(lote.fecha_vencimiento) < hoy) {
+        throw Object.assign(new Error('El lote está vencido'), { statusCode: 409 });
+      }
+      if (cantidad_entregada > lote.cantidad_disponible) {
+        throw Object.assign(
+          new Error(
+            `Stock insuficiente en el lote (disponible: ${lote.cantidad_disponible})`
+          ),
+          { statusCode: 409 }
+        );
+      }
+      lotesAUsar = [{ lote, cantidad: cantidad_entregada }];
+    } else {
+      const fefoRes = await client.query(
+        `SELECT id_lote, id_medicamento, fecha_vencimiento, cantidad_disponible, estado
+         FROM lotes
+         WHERE id_medicamento = $1
+           AND estado = 'DISPONIBLE'
+           AND cantidad_disponible > 0
+           AND fecha_vencimiento >= CURRENT_DATE
+         ORDER BY fecha_vencimiento ASC, id_lote ASC
+         FOR UPDATE`,
+        [receta.id_medicamento]
       );
-    }
-    if (new Date(lote.fecha_vencimiento) < new Date(new Date().toDateString())) {
-      throw Object.assign(new Error('El lote está vencido'), { statusCode: 409 });
-    }
-    if (cantidad_entregada > lote.cantidad_disponible) {
-      throw Object.assign(
-        new Error(
-          `Stock insuficiente en el lote (disponible: ${lote.cantidad_disponible})`
-        ),
-        { statusCode: 409 }
-      );
+
+      let restante = cantidad_entregada;
+      for (const lote of fefoRes.rows) {
+        if (restante === 0) break;
+        const tomar = Math.min(lote.cantidad_disponible, restante);
+        lotesAUsar.push({ lote, cantidad: tomar });
+        restante -= tomar;
+      }
+
+      if (restante > 0) {
+        throw Object.assign(
+          new Error(
+            `Stock FEFO insuficiente para cubrir ${cantidad_entregada} unidades (faltan ${restante})`
+          ),
+          { statusCode: 409 }
+        );
+      }
     }
 
-    // 4. Registrar dispensación
-    const dispRes = await client.query(
-      `INSERT INTO dispensaciones (
-         id_receta, id_lote, id_profesional,
-         cantidad_entregada, dni_retira, es_titular
-       )
-       VALUES ($1, $2, $3, $4, $5, $6)
-       RETURNING id_dispensacion, id_receta, id_lote, id_profesional,
-                 fecha_dispensacion, cantidad_entregada, dni_retira, es_titular`,
-      [
-        id_receta,
-        id_lote,
-        id_profesional,
-        cantidad_entregada,
-        dni_retira,
-        es_titular,
-      ]
-    );
+    // 4. Registrar dispensaciones y descontar stock por lote
+    const dispensacionesCreadas = [];
+    const lotesActualizados = [];
 
-    // 5. Descontar stock del lote
-    const nuevoStockLote = lote.cantidad_disponible - cantidad_entregada;
-    const nuevoEstadoLote = nuevoStockLote === 0 ? 'AGOTADO' : lote.estado;
-    await client.query(
-      `UPDATE lotes
-       SET cantidad_disponible = $1, estado = $2
-       WHERE id_lote = $3`,
-      [nuevoStockLote, nuevoEstadoLote, id_lote]
-    );
+    for (const item of lotesAUsar) {
+      const { lote, cantidad } = item;
 
-    // 6. Actualizar receta
+      const dispRes = await client.query(
+        `INSERT INTO dispensaciones (
+           id_receta, id_lote, id_profesional,
+           cantidad_entregada, dni_retira, es_titular
+         )
+         VALUES ($1, $2, $3, $4, $5, $6)
+         RETURNING id_dispensacion, id_receta, id_lote, id_profesional,
+                   fecha_dispensacion, cantidad_entregada, dni_retira, es_titular`,
+        [
+          id_receta,
+          lote.id_lote,
+          id_profesional,
+          cantidad,
+          dni_retira,
+          es_titular,
+        ]
+      );
+      dispensacionesCreadas.push(dispRes.rows[0]);
+
+      const nuevoStockLote = lote.cantidad_disponible - cantidad;
+      const nuevoEstadoLote = nuevoStockLote === 0 ? 'AGOTADO' : lote.estado;
+
+      await client.query(
+        `UPDATE lotes
+         SET cantidad_disponible = $1, estado = $2
+         WHERE id_lote = $3`,
+        [nuevoStockLote, nuevoEstadoLote, lote.id_lote]
+      );
+
+      lotesActualizados.push({
+        id_lote: lote.id_lote,
+        cantidad_disponible: nuevoStockLote,
+        estado: nuevoEstadoLote,
+        descontado: cantidad,
+      });
+    }
+
+    // 5. Actualizar receta
     const nuevaRetirada = receta.cantidad_retirada + cantidad_entregada;
     const nuevoEstadoReceta =
       nuevaRetirada >= receta.cantidad_prescripta ? 'DISPENSADA' : 'PARCIAL';
+
     await client.query(
       `UPDATE recetas
        SET cantidad_retirada = $1, estado = $2
@@ -164,12 +216,9 @@ async function createDispensacionTransaccional(data) {
     await client.query('COMMIT');
 
     return {
-      dispensacion: dispRes.rows[0],
-      lote_actualizado: {
-        id_lote: lote.id_lote,
-        cantidad_disponible: nuevoStockLote,
-        estado: nuevoEstadoLote,
-      },
+      modo_fefo: id_lote === null,
+      dispensaciones: dispensacionesCreadas,
+      lotes_actualizados: lotesActualizados,
       receta_actualizada: {
         id_receta: receta.id_receta,
         cantidad_retirada: nuevaRetirada,

@@ -21,6 +21,21 @@ async function getLoteById(id) {
   return result.rows[0] || null;
 }
 
+async function getLotesFEFO(idMedicamento) {
+  const result = await pool.query(
+    `SELECT id_lote, id_medicamento, numero_lote, fecha_vencimiento,
+            cantidad_disponible, estado
+     FROM lotes
+     WHERE id_medicamento = $1
+       AND estado = 'DISPONIBLE'
+       AND cantidad_disponible > 0
+       AND fecha_vencimiento >= CURRENT_DATE
+     ORDER BY fecha_vencimiento ASC, id_lote ASC`,
+    [idMedicamento]
+  );
+  return result.rows;
+}
+
 async function createLote(data) {
   const {
     id_medicamento,
@@ -52,5 +67,6 @@ async function createLote(data) {
 module.exports = {
   getAllLotes,
   getLoteById,
+  getLotesFEFO,
   createLote,
 };

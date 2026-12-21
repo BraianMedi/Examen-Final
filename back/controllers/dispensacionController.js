@@ -42,33 +42,39 @@ async function storeDispensacion(req, res) {
 
     if (
       !id_receta ||
-      !id_lote ||
       !id_profesional ||
       cantidad_entregada === undefined ||
       !dni_retira
     ) {
       return res.status(400).json({
         error:
-          'Faltan campos obligatorios (id_receta, id_lote, id_profesional, cantidad_entregada, dni_retira)',
+          'Faltan campos obligatorios (id_receta, id_profesional, cantidad_entregada, dni_retira)',
       });
     }
 
     const idRec = Number(id_receta);
-    const idLote = Number(id_lote);
     const idProf = Number(id_profesional);
     const cantidad = Number(cantidad_entregada);
 
     if (
       !Number.isInteger(idRec) ||
       idRec <= 0 ||
-      !Number.isInteger(idLote) ||
-      idLote <= 0 ||
       !Number.isInteger(idProf) ||
       idProf <= 0
     ) {
       return res.status(400).json({
-        error: 'Los IDs de receta, lote y profesional deben ser enteros positivos',
+        error: 'Los IDs de receta y profesional deben ser enteros positivos',
       });
+    }
+
+    let idLote = null;
+    if (id_lote !== undefined && id_lote !== null && id_lote !== '') {
+      idLote = Number(id_lote);
+      if (!Number.isInteger(idLote) || idLote <= 0) {
+        return res.status(400).json({
+          error: 'id_lote debe ser un entero positivo',
+        });
+      }
     }
 
     if (!Number.isInteger(cantidad) || cantidad <= 0) {

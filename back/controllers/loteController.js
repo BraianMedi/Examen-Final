@@ -12,6 +12,21 @@ async function listLotes(req, res) {
   }
 }
 
+async function listLotesFEFO(req, res) {
+  try {
+    const idMedicamento = Number(req.params.idMedicamento);
+    if (!Number.isInteger(idMedicamento) || idMedicamento <= 0) {
+      return res.status(400).json({ error: 'ID de medicamento inválido' });
+    }
+
+    const rows = await loteModel.getLotesFEFO(idMedicamento);
+    return res.json(rows);
+  } catch (error) {
+    console.error('Error al listar lotes FEFO:', error);
+    return res.status(500).json({ error: 'Error interno del servidor' });
+  }
+}
+
 async function showLote(req, res) {
   try {
     const id = Number(req.params.id);
@@ -80,9 +95,7 @@ async function storeLote(req, res) {
     return res.status(201).json(created);
   } catch (error) {
     if (error.code === '23503') {
-      return res
-        .status(400)
-        .json({ error: 'El id_medicamento no existe' });
+      return res.status(400).json({ error: 'El id_medicamento no existe' });
     }
     console.error('Error al crear lote:', error);
     return res.status(500).json({ error: 'Error interno del servidor' });
@@ -91,6 +104,7 @@ async function storeLote(req, res) {
 
 module.exports = {
   listLotes,
+  listLotesFEFO,
   showLote,
   storeLote,
 };

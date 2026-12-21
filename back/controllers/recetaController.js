@@ -82,7 +82,8 @@ async function storeReceta(req, res) {
       idMed <= 0
     ) {
       return res.status(400).json({
-        error: 'Los IDs de paciente, profesional y medicamento deben ser enteros positivos',
+        error:
+          'Los IDs de paciente, profesional y medicamento deben ser enteros positivos',
       });
     }
 
@@ -96,6 +97,17 @@ async function storeReceta(req, res) {
       return res
         .status(400)
         .json({ error: 'cantidad_retirada debe ser un entero >= 0' });
+    }
+
+    if (cantRetirada > cantPrescripta) {
+      return res.status(400).json({
+        error: 'cantidad_retirada no puede superar a cantidad_prescripta',
+      });
+    }
+
+    const fechaVenc = new Date(fecha_vencimiento);
+    if (Number.isNaN(fechaVenc.getTime())) {
+      return res.status(400).json({ error: 'fecha_vencimiento inválida' });
     }
 
     const estadoNormalizado =
@@ -121,12 +133,22 @@ async function storeReceta(req, res) {
 
     return res.status(201).json(created);
   } catch (error) {
+    if (error.statusCode) {
+      return res.status(error.statusCode).json({ error: error.message });
+    }
     if (error.code === '23505') {
       return res.status(409).json({ error: 'El codigo_receta ya existe' });
     }
     if (error.code === '23503') {
       return res.status(400).json({
-        error: 'Alguna clave foránea (paciente, profesional o medicamento) no existe',
+        error:
+          'Alguna clave foránea (paciente, profesional o medicamento) no existe',
+      });
+    }
+    if (error.code === '23514') {
+      return res.status(400).json({
+        error:
+          'Los datos de la receta violan una restricción de integridad (fechas o cantidades)',
       });
     }
     console.error('Error al crear receta:', error);
