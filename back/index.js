@@ -24,6 +24,28 @@ app.use('/api/lotes', loteRoutes);
 app.use('/api/recetas', recetaRoutes);
 app.use('/api/dispensaciones', dispensacionRoutes);
 
+app.get('/api/paciente/inventario', async (req, res) => {
+  try {
+    const result = await pool.query(`
+      SELECT
+        id_medicamento,
+        medicamento,
+        principio_activo,
+        concentracion,
+        forma_farmaceutica,
+        proximo_vencimiento,
+        stock_disponible,
+        estado_paciente
+      FROM vista_inventario_paciente
+      ORDER BY proximo_vencimiento ASC NULLS LAST
+    `);
+    res.json(result.rows);
+  } catch (err) {
+    console.error(err);
+    res.status(500).json({ error: 'Error al consultar inventario del paciente' });
+  }
+});
+
 const PORT = process.env.PORT || 5000;
 
 async function startServer() {

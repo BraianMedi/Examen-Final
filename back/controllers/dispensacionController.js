@@ -1,5 +1,15 @@
 const dispensacionModel = require('../models/dispensacionModel');
 
+function parseEsTitular(valor) {
+  if (typeof valor === 'boolean') return valor;
+  if (typeof valor === 'string') {
+    const normalizado = valor.trim().toLowerCase();
+    if (normalizado === 'false' || normalizado === '0') return false;
+    if (normalizado === 'true' || normalizado === '1') return true;
+  }
+  return Boolean(valor);
+}
+
 async function listDispensaciones(req, res) {
   try {
     const rows = await dispensacionModel.getAllDispensaciones();
@@ -41,8 +51,8 @@ async function storeDispensacion(req, res) {
     } = req.body;
 
     if (
-      !id_receta ||
-      !id_profesional ||
+      id_receta === undefined ||
+      id_profesional === undefined ||
       cantidad_entregada === undefined ||
       !dni_retira
     ) {
@@ -89,7 +99,7 @@ async function storeDispensacion(req, res) {
       id_profesional: idProf,
       cantidad_entregada: cantidad,
       dni_retira: String(dni_retira).trim(),
-      es_titular: es_titular !== undefined ? Boolean(es_titular) : true,
+      es_titular: es_titular !== undefined ? parseEsTitular(es_titular) : true,
     });
 
     return res.status(201).json(resultado);

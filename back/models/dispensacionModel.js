@@ -21,6 +21,22 @@ async function getDispensacionById(id) {
   return result.rows[0] || null;
 }
 
+function parseFechaSoloDia(valor) {
+  if (!valor) return null;
+  if (valor instanceof Date) {
+    return new Date(Date.UTC(valor.getUTCFullYear(), valor.getUTCMonth(), valor.getUTCDate()));
+  }
+  const str = String(valor).slice(0, 10);
+  const [y, m, d] = str.split('-').map(Number);
+  if (!y || !m || !d) return null;
+  return new Date(Date.UTC(y, m - 1, d));
+}
+
+function hoyUtcSoloDia() {
+  const now = new Date();
+  return new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()));
+}
+
 async function createDispensacionTransaccional(data) {
   const {
     id_receta,
@@ -74,8 +90,9 @@ async function createDispensacionTransaccional(data) {
       );
     }
 
-    const hoy = new Date(new Date().toDateString());
-    if (new Date(receta.fecha_vencimiento) < hoy) {
+    const hoyUtc = hoyUtcSoloDia();
+    const vencReceta = parseFechaSoloDia(receta.fecha_vencimiento);
+    if (vencReceta && vencReceta < hoyUtc) {
       throw Object.assign(new Error('La receta está vencida'), { statusCode: 409 });
     }
 
@@ -92,7 +109,7 @@ async function createDispensacionTransaccional(data) {
 
     if (id_lote !== null) {
       const loteRes = await client.query(
-        `SELECT id_lote, id_medicamento, fecha_vencimiento, cantidad_disponible, estado
+        `SELECT id_lote, id_medicamento, fecha_vencimiento, cantidad_disponible, estado_lote
          FROM lotes
          WHERE id_lote = $1
          FOR UPDATE`,
@@ -108,13 +125,14 @@ async function createDispensacionTransaccional(data) {
           { statusCode: 409 }
         );
       }
-      if (lote.estado === 'VENCIDO' || lote.estado === 'AGOTADO') {
+      if (lote.estado_lote === 'VENCIDO' || lote.estado_lote === 'AGOTADO') {
         throw Object.assign(
-          new Error(`No se puede dispensar desde un lote en estado ${lote.estado}`),
+          new Error(`No se puede dispensar desde un lote en estado ${lote.estado_lote}`),
           { statusCode: 409 }
         );
       }
-      if (new Date(lote.fecha_vencimiento) < hoy) {
+      const vencLote = parseFechaSoloDia(lote.fecha_vencimiento);
+      if (vencLote && vencLote < hoyUtc) {
         throw Object.assign(new Error('El lote está vencido'), { statusCode: 409 });
       }
       if (cantidad_entregada > lote.cantidad_disponible) {
@@ -128,10 +146,10 @@ async function createDispensacionTransaccional(data) {
       lotesAUsar = [{ lote, cantidad: cantidad_entregada }];
     } else {
       const fefoRes = await client.query(
-        `SELECT id_lote, id_medicamento, fecha_vencimiento, cantidad_disponible, estado
+        `SELECT id_lote, id_medicamento, fecha_vencimiento, cantidad_disponible, estado_lote
          FROM lotes
          WHERE id_medicamento = $1
-           AND estado = 'DISPONIBLE'
+           AND estado_lote = 'DISPONIBLE'
            AND cantidad_disponible > 0
            AND fecha_vencimiento >= CURRENT_DATE
          ORDER BY fecha_vencimiento ASC, id_lote ASC
@@ -184,11 +202,11 @@ async function createDispensacionTransaccional(data) {
       dispensacionesCreadas.push(dispRes.rows[0]);
 
       const nuevoStockLote = lote.cantidad_disponible - cantidad;
-      const nuevoEstadoLote = nuevoStockLote === 0 ? 'AGOTADO' : lote.estado;
+      const nuevoEstadoLote = nuevoStockLote === 0 ? 'AGOTADO' : lote.estado_lote;
 
       await client.query(
         `UPDATE lotes
-         SET cantidad_disponible = $1, estado = $2
+         SET cantidad_disponible = $1, estado_lote = $2
          WHERE id_lote = $3`,
         [nuevoStockLote, nuevoEstadoLote, lote.id_lote]
       );
@@ -196,7 +214,7 @@ async function createDispensacionTransaccional(data) {
       lotesActualizados.push({
         id_lote: lote.id_lote,
         cantidad_disponible: nuevoStockLote,
-        estado: nuevoEstadoLote,
+        estado_lote: nuevoEstadoLote,
         descontado: cantidad,
       });
     }
@@ -226,7 +244,11 @@ async function createDispensacionTransaccional(data) {
       },
     };
   } catch (error) {
-    await client.query('ROLLBACK');
+    try {
+      await client.query('ROLLBACK');
+    } catch (_) {
+      // Ignora fallo secundario si la conexión ya cayó
+    }
     throw error;
   } finally {
     client.release();
