@@ -11,17 +11,27 @@ async function getAllLotes() {
 }
 
 async function getLoteById(id) {
+  const idNum = Number(id);
+  if (!Number.isInteger(idNum) || idNum <= 0) {
+    return null;
+  }
+
   const result = await pool.query(
     `SELECT id_lote, id_medicamento, numero_lote, fecha_vencimiento,
             cantidad_disponible, estado
      FROM lotes
      WHERE id_lote = $1`,
-    [id]
+    [idNum]
   );
   return result.rows[0] || null;
 }
 
 async function getLotesFEFO(idMedicamento) {
+  const idNum = Number(idMedicamento);
+  if (!Number.isInteger(idNum) || idNum <= 0) {
+    return [];
+  }
+
   const result = await pool.query(
     `SELECT id_lote, id_medicamento, numero_lote, fecha_vencimiento,
             cantidad_disponible, estado
@@ -31,7 +41,7 @@ async function getLotesFEFO(idMedicamento) {
        AND cantidad_disponible > 0
        AND fecha_vencimiento >= CURRENT_DATE
      ORDER BY fecha_vencimiento ASC, id_lote ASC`,
-    [idMedicamento]
+    [idNum]
   );
   return result.rows;
 }

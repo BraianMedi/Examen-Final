@@ -14,7 +14,9 @@ async function listLotes(req, res) {
 
 async function listLotesFEFO(req, res) {
   try {
-    const idMedicamento = Number(req.params.idMedicamento);
+    const rawId = req.query.id_medicamento ?? req.params.idMedicamento;
+    const idMedicamento = Number(rawId);
+
     if (!Number.isInteger(idMedicamento) || idMedicamento <= 0) {
       return res.status(400).json({ error: 'ID de medicamento inválido' });
     }
